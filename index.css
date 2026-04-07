@@ -1,0 +1,201 @@
+import { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Mic, Volume2, CheckCircle2, AlertCircle, RefreshCw, Sparkles, Loader2 } from 'lucide-react';
+import { Word } from '../data';
+import { speak, getSpeechRecognition } from '../lib/speech';
+import { cn } from '../lib/utils';
+import { generateGeminiContent } from '../services/geminiService';
+
+interface PronunciationViewProps {
+  word: Word;
+  onComplete: (score: number) => void;
+}
+
+export function PronunciationView({ word, onComplete }: PronunciationViewProps) {
+  const [isListening, setIsListening] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [score, setScore] = useState<number | null>(null);
+  const [transcript, setTranscript] = useState('');
+  const [aiFeedback, setAiFeedback] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    const recognition = getSpeechRecognition();
+    if (recognition) {
+      recognition.onstart = () => setIsListening(true);
+      recognition.onend = () => setIsListening(false);
+      recognition.onerror = (event: any) => {
+        setError('Oops! I couldn\'t hear you. Try again?');
+        setIsListening(false);
+      };
+      recognition.onresult = async (event: any) => {
+        const result = event.results[0][0].transcript.toLowerCase();
+        setTranscript(result);
+        analyzeWithAI(result);
+      };
+      recognitionRef.current = recognition;
+    } else {
+      setError('Speech recognition is not supported in this browser.');
+    }
+
+    return () => {
+      if (recognitionRef.current) recognitionRef.current.abort();
+    };
+  }, [word]);
+
+  const analyzeWithAI = async (studentTranscript: string) => {
+    setIsAnalyzing(true);
+    try {
+      const prompt = `
+        You are an expert English pronunciation coach for children.
+        Target word: "${word.text}"
+        Student said: "${studentTranscript}"
+        
+        Please analyze the pronunciation and provide:
+        1. A score from 0 to 100.
+        2. A short, encouraging feedback message in English (max 15 words).
+        
+        Return the result in JSON format:
+        {
+          "score": number,
+          "feedback": "string"
+        }
+      `;
+      
+      const response = await generateGeminiContent(prompt);
+      const data = JSON.parse(response.replace(/```json|```/g, ''));
+      
+      setScore(data.score);
+      setAiFeedback(data.feedback);
+    } catch (e) {
+      console.error("AI Analysis failed:", e);
+      // Fallback to simple similarity
+      setScore(studentTranscript === word.text.toLowerCase() ? 100 : 50);
+      setAiFeedback("Good try! Keep practicing.");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const startListening = () => {
+    setScore(null);
+    setTranscript('');
+    setAiFeedback('');
+    setError(null);
+    try {
+      recognitionRef.current?.start();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  return (
+    <div className="max-w-xl mx-auto p-6 space-y-8">
+      <div className="text-center space-y-4">
+        <h2 className="text-2xl font-bold text-gray-700">Listen and Repeat!</h2>
+        <div className="flex justify-center gap-6">
+          <div className="space-y-2">
+            <motion.button
+              whileHover={{ scale: 1.1 }}
+              whileTap={{ scale: 0.9 }}
+              onClick={() => speak(word.text)}
+              className="bg-blue-500 text-white p-6 rounded-full shadow-lg hover:bg-blue-600"
+            >
+              <Volume2 className="w-10 h-10" />
+            </motion.button>
+            <p className="text-xs font-bold text-blue-600 uppercase">Model</p>
+          </div>
+        </div>
+        <div className="bg-white p-6 rounded-3xl shadow-inner border-2 border-blue-100">
+          <h3 className="text-4xl font-black text-blue-600 mb-1">{word.text}</h3>
+          <p className="text-xl text-gray-400 font-mono">{word.phonetic}</p>
+        </div>
+      </div>
+
+      <div className="flex flex-col items-center gap-6">
+        <motion.button
+          animate={isListening ? { scale: [1, 1.2, 1], transition: { repeat: Infinity } } : {}}
+          whileHover={{ scale: 1.1 }}
+          whileTap={{ scale: 0.9 }}
+          onClick={startListening}
+          disabled={isListening || isAnalyzing}
+          className={cn(
+            "p-10 rounded-full shadow-2xl transition-all relative",
+            isListening ? "bg-red-500 text-white" : 
+            isAnalyzing ? "bg-blue-400 text-white cursor-wait" :
+            "bg-green-500 text-white hover:bg-green-600"
+          )}
+        >
+          {isAnalyzing ? <Loader2 className="w-16 h-16 animate-spin" /> : <Mic className="w-16 h-16" />}
+        </motion.button>
+        <p className="font-bold text-gray-600">
+          {isListening ? "Listening... Speak now!" : 
+           isAnalyzing ? "AI is checking your voice..." :
+           "Tap the mic to record"}
+        </p>
+      </div>
+
+      <AnimatePresence>
+        {error && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-red-50 border-2 border-red-200 p-4 rounded-2xl flex items-center gap-3 text-red-700"
+          >
+            <AlertCircle className="w-6 h-6 shrink-0" />
+            <p className="font-medium">{error}</p>
+          </motion.div>
+        )}
+
+        {score !== null && !isAnalyzing && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-white border-4 border-blue-200 rounded-3xl p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-gray-400 uppercase">You said:</p>
+                <p className="text-2xl font-bold text-blue-700">"{transcript}"</p>
+              </div>
+              <div className="text-right">
+                <p className="text-sm font-bold text-gray-400 uppercase">AI Score:</p>
+                <p className={cn(
+                  "text-4xl font-black",
+                  score >= 80 ? "text-green-500" : score >= 50 ? "text-yellow-500" : "text-red-500"
+                )}>
+                  {score}
+                </p>
+              </div>
+            </div>
+            
+            <div className="bg-blue-50 p-4 rounded-2xl border-2 border-blue-100 relative overflow-hidden">
+              <div className="absolute top-0 right-0 p-2 opacity-20">
+                <Sparkles className="w-8 h-8 text-blue-500" />
+              </div>
+              <p className="text-blue-800 font-bold text-center relative z-10">
+                {aiFeedback}
+              </p>
+            </div>
+
+            <div className="flex gap-4">
+              <button
+                onClick={startListening}
+                className="flex-1 bg-gray-100 text-gray-700 p-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-gray-200 transition-colors"
+              >
+                <RefreshCw className="w-5 h-5" /> Try Again
+              </button>
+              <button
+                onClick={() => onComplete(score)}
+                className="flex-1 bg-blue-500 text-white p-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-blue-600 transition-colors"
+              >
+                <CheckCircle2 className="w-5 h-5" /> Next
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
